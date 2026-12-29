@@ -91,6 +91,55 @@ def summarize(db, team, cutoff):
          FROM team_matches WHERE team=? AND date<?""",(team,cutoff)).fetchone()
     return dict(totals), rows
 
+def stage_summary(db, team, cutoff):
+    """Group and knockout matches before the exclusive cutoff; no games means no rate."""
+    cutoff = date.fromisoformat(cutoff).isoformat()
+    require(db.execute("SELECT 1 FROM team_matches WHERE team=? LIMIT 1", (team,)).fetchone() is not None,
+            f"Unknown team {team!r}; use --list-teams")
+    rows = db.execute("""SELECT CASE WHEN group_name IS NOT NULL
+                   THEN 'Group stage' ELSE 'Knockout' END AS phase,
+               COUNT(*) AS played, SUM(goals_for) AS gf, SUM(goals_against) AS ga,
+               SUM(goals_against=0) AS clean_sheets,
+               SUM(goals_for>goals_against) AS wins,
+               SUM(goals_for=goals_against) AS draws,
+               SUM(goals_for<goals_against) AS losses,
+               SUM(result='W (pens)') AS shootouts_won,
+               SUM(result='L (pens)') AS shootouts_lost
+           FROM team_matches WHERE team=? AND date<? GROUP BY phase""",
+           (team, cutoff)).fetchall()
+    by_phase = {r["phase"]: dict(r) for r in rows}
+    blank = dict(played=0, gf=0, ga=0, clean_sheets=0,
+                 wins=0, draws=0, losses=0, shootouts_won=0, shootouts_lost=0)
+    result = []
+    for phase in ("Group stage", "Knockout"):
+        row = by_phase.get(phase, dict(blank, phase=phase))
+        n = row["played"]
+        row["gf_per_game"] = row["gf"]/n if n else None
+        row["ga_per_game"] = row["ga"]/n if n else None
+        result.append(row)
+    return result
+
+def render_stage_split(db, teams, cutoff):
+    """A compact rate table with the number of matches next to every rate."""
+    def rate(value):
+        return f"{value:.2f}" if value is not None else "—"
+    cards = []
+    for team in teams:
+        rows = []
+        for r in stage_summary(db, team, cutoff):
+            record = f'{r["wins"]}–{r["draws"]}–{r["losses"]}' if r["played"] else "—"
+            clean = f'{r["clean_sheets"]}/{r["played"]}' if r["played"] else "—"
+            pens = f'{r["shootouts_won"]}W/{r["shootouts_lost"]}L' if r["played"] else "—"
+            rows.append(f'<tr><th scope="row">{r["phase"]}</th><td>{r["played"]}</td>'
+                        f'<td>{rate(r["gf_per_game"])}</td><td>{rate(r["ga_per_game"])}</td>'
+                        f'<td>{record}</td><td>{clean}</td><td>{pens}</td></tr>')
+        cards.append(f'<section class="team stagecard"><h3>{html.escape(team)}</h3>'
+                     '<div class="table-scroll"><table><thead><tr><th>Phase</th><th>Games</th>'
+                     '<th>GF/game</th><th>GA/game</th><th>W–D–L</th><th>Clean sheets</th>'
+                     '<th>Shootouts</th></tr></thead><tbody>'
+                     + "".join(rows) + '</tbody></table></div></section>')
+    return "".join(cards)
+
 def render_report(db, teams, cutoff):
     esc = html.escape
     compiled = [(t,*summarize(db,t,cutoff)) for t in teams]
@@ -119,10 +168,11 @@ def render_report(db, teams, cutoff):
     title=" vs ".join(teams)
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{esc(title)} | World Cup brief</title>
 <style>
-*{{box-sizing:border-box}}body{{background:#f1f3f0;color:#172d2c;font:15px/1.5 system-ui,sans-serif;margin:0}}main{{max-width:1160px;margin:0 auto;padding:32px 22px 50px}}header{{background:#172e2c;color:#fff;border-radius:18px;padding:32px}}.eyebrow{{font-size:12px;font-weight:800;letter-spacing:2px;color:#b2dfcc;text-transform:uppercase}}h1{{font-size:clamp(30px,5vw,56px);line-height:1.03;margin:12px 0}}header p{{margin:8px 0;color:#d8e7df}}h2{{font-size:21px;margin:0 0 12px}}h3{{font-size:14px;margin:0 0 6px}}.small{{font-size:13px;color:#506664}}.metrics{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}.metric,.team,.foot{{background:#fff;border:1px solid #dce4db;border-radius:12px;padding:16px}}.barline{{display:grid;grid-template-columns:92px 1fr 26px;gap:8px;align-items:center;font-size:12px;margin:5px 0}}.track{{height:12px;background:#e5ebe5;border-radius:5px;overflow:hidden}}.bar{{height:100%;border-radius:5px}}.teamgrid{{display:grid;grid-template-columns:repeat({len(teams)},minmax(0,1fr));gap:14px}}.team h2{{border-left:5px solid;padding-left:10px}}.record{{display:flex;flex-direction:column;background:#f5f7f4;padding:11px;margin-bottom:14px;border-radius:8px}}.record span{{font-size:12px;color:#51605e}}table{{width:100%;border-collapse:collapse;font-size:13px;text-align:left}}td,th{{padding:8px 4px;border-bottom:1px solid #e5e9e5;vertical-align:top}}th{{font-size:11px;color:#5d6e69;text-transform:uppercase}}.score{{font-weight:700;white-space:nowrap}}.result{{font-weight:700;font-size:12px;white-space:nowrap}}.w{{color:#19744b}}.d{{color:#94640e}}.l{{color:#a33d3c}}.foot{{margin-top:16px;font-size:13px}}a{{color:#196b65}}.sectiontitle{{margin:24px 0 9px}}@media(max-width:760px){{.metrics{{grid-template-columns:repeat(2,minmax(0,1fr))}}.teamgrid{{grid-template-columns:1fr}}}}@media(max-width:430px){{.metrics{{grid-template-columns:1fr}}main{{padding:12px}}header{{padding:22px}}td,th{{font-size:11px}}}}@media print{{body{{background:white}}main{{padding:0}}.metric,.team,.foot{{break-inside:avoid}}}}
+*{{box-sizing:border-box}}body{{background:#f1f3f0;color:#172d2c;font:15px/1.5 system-ui,sans-serif;margin:0}}main{{max-width:1160px;margin:0 auto;padding:32px 22px 50px}}header{{background:#172e2c;color:#fff;border-radius:18px;padding:32px}}.eyebrow{{font-size:12px;font-weight:800;letter-spacing:2px;color:#b2dfcc;text-transform:uppercase}}h1{{font-size:clamp(30px,5vw,56px);line-height:1.03;margin:12px 0}}header p{{margin:8px 0;color:#d8e7df}}h2{{font-size:21px;margin:0 0 12px}}h3{{font-size:14px;margin:0 0 6px}}.small{{font-size:13px;color:#506664}}.metrics{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}}.metric,.team,.foot{{background:#fff;border:1px solid #dce4db;border-radius:12px;padding:16px}}.barline{{display:grid;grid-template-columns:92px 1fr 26px;gap:8px;align-items:center;font-size:12px;margin:5px 0}}.track{{height:12px;background:#e5ebe5;border-radius:5px;overflow:hidden}}.bar{{height:100%;border-radius:5px}}.teamgrid{{display:grid;grid-template-columns:repeat({len(teams)},minmax(0,1fr));gap:14px}}.team h2{{border-left:5px solid;padding-left:10px}}.record{{display:flex;flex-direction:column;background:#f5f7f4;padding:11px;margin-bottom:14px;border-radius:8px}}.record span{{font-size:12px;color:#51605e}}table{{width:100%;border-collapse:collapse;font-size:13px;text-align:left}}td,th{{padding:8px 4px;border-bottom:1px solid #e5e9e5;vertical-align:top}}th{{font-size:11px;color:#5d6e69;text-transform:uppercase}}.score{{font-weight:700;white-space:nowrap}}.result{{font-weight:700;font-size:12px;white-space:nowrap}}.w{{color:#19744b}}.d{{color:#94640e}}.l{{color:#a33d3c}}.foot{{margin-top:16px;font-size:13px}}a{{color:#196b65}}.sectiontitle{{margin:24px 0 9px}}.stagecard h3{{font-size:17px;margin-bottom:10px}}.stagegrid{{display:grid;gap:12px}}.table-scroll{{overflow-x:auto}}.stagecard table{{min-width:490px}}.stagecard tbody th{{text-transform:none;font-size:13px}}@media(max-width:760px){{.metrics{{grid-template-columns:repeat(2,minmax(0,1fr))}}.teamgrid{{grid-template-columns:1fr}}}}@media(max-width:430px){{.metrics{{grid-template-columns:1fr}}main{{padding:12px}}header{{padding:22px}}td,th{{font-size:11px}}}}@media print{{body{{background:white}}main{{padding:0}}.metric,.team,.foot{{break-inside:avoid}}}}
 </style></head><body><main>
 <header><div class="eyebrow">World Cup 2026 · Team briefing</div><h1>{esc(title)}</h1><p>Results before {esc(cutoff)} · {total} tournament matches in scope</p><p>Historical replay | Score-based comparison, not a prediction</p></header>
 <h2 class="sectiontitle">The numbers</h2><p class="small">Each bar pair uses its own scale. Goals include extra time but exclude penalty shootouts.</p><div class="metrics">{"".join(chart)}</div>
+<h2 class="sectiontitle">Group stage vs knockout</h2><p class="small">Goals per game (GF: scored, GA: conceded) help compare phases with different numbers of matches. A dash means no completed matches in that phase. Rates include extra-time goals, not shootout kicks; W–D–L uses the on-field result. Small samples and different opponents limit any comparison.</p><div class="stagegrid">{render_stage_split(db,teams,cutoff)}</div>
 <h2 class="sectiontitle">Road through the tournament</h2><div class="teamgrid">{"".join(columns)}</div>
 <div class="foot"><b>Reading this report.</b> W/D/L in the summary describes goals scored on the field, including extra time. A shootout draw is a draw here; the match list separately shows the shootout winner. Group points are from group games only. Compare totals alongside games played: more knockout rounds give more opportunities. No shots, possession or strength of opposition are available from these scores. The cutoff excludes every match on or after that local fixture date.<br><br>Data: <a href="{SOURCE_URL}">OpenFootball World Cup JSON (CC0)</a>, snapshot 26 December 2026. Cross-check: <a href="{FIFA_URL}">FIFA final tournament standings</a>. Retrospective source; not a claim about which corrections were available on the historical date.</div></main></body></html>"""
 

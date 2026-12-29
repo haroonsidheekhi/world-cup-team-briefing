@@ -33,9 +33,15 @@ python -m pip install matplotlib
 python plot_preview.py --team Spain --team Argentina --before 2026-07-19 --output examples/final-brief.png
 ```
 
+## Group stage and knockout comparison
+
+The HTML report now separates group matches and knockout matches. It shows games played, goals scored and conceded per game, clean sheets, on-field results and shootout outcomes. This helps when comparing phases with different numbers of matches; the cutoff still applies to both. If a team has played no matches in a phase, rates are shown as a dash rather than zero. Knockout games include extra time, so these are per-game figures, not per-90 rates. The sample sizes are small and opponents differ.
+
 ## A small example
 
 Before the final on 19 July, Spain had played seven matches, scored 13 goals and conceded one. Argentina had also played seven games, scored 19 and conceded seven. Spain kept six clean sheets, Argentina two. Argentina had played extra time twice; Spain had not.
+
+Looking only at the four knockout games before the final, Spain averaged 2.00 goals scored and 0.25 conceded per game; Argentina averaged 2.75 scored and 1.50 conceded. These figures separate the knockout phase from the three group matches for each team.
 
 These are score-based comparisons, not measures of which side was tactically better or which was going to win. The final itself is excluded from the report. Once the cutoff is changed to 20 July, Spain's extra-time goal in the final is included.
 
@@ -46,7 +52,7 @@ These are score-based comparisons, not measures of which side was tactically bet
 - SQL creates two team views of each match, then filters by the exclusive local match date. Goal records are checked against the final on-field score. Goals in extra time are included; penalty shootout kicks are not. Shootout wins/losses are shown separately from on-field W/D/L.
 - Group points use only group games. The comparison is descriptive; no xG, event data, player ratings or strength adjustments are inferred. Later data corrections can exist in the retrospective snapshot.
 
-Ten automated tests check tournament coverage, scores, dates, shootouts, both CSV and HTML outputs and the calculations for all 48 teams. The graphic is generated separately from the same Python/SQL summaries. Project prepared with AI assistance and reviewed against source data.
+Sixteen automated tests check tournament coverage, scores, dates, shootouts, both CSV and HTML outputs, and the stage split against the source data for all 48 teams across four cutoff dates. The graphic is generated separately from the same Python/SQL summaries. Project prepared with AI assistance and reviewed against source data.
 
 ## Files
 
